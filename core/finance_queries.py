@@ -146,6 +146,77 @@ def get_expenses():
         st.error(f"Error fetching expenses: {e}")
         return pd.DataFrame()
 
+def delete_expense(expense_id):
+    """Delete an expense and refund the amount to the account."""
+    try:
+        supabase = get_authenticated_client()
+        
+        # 1. Fetch details before deletion
+        res = supabase.table("expenses").select("account_id, amount_eur").eq("id", expense_id).single().execute()
+        if not res.data:
+            st.error("Expense not found.")
+            return False
+            
+        record = res.data
+        account_id = record['account_id']
+        amount_eur = record['amount_eur']
+        
+        # 2. Refund the account (Positive update)
+        adjust_account_balance(account_id, amount_eur)
+        
+        # 3. Delete the record
+        supabase.table("expenses").delete().eq("id", expense_id).execute()
+        
+        return True
+    except Exception as e:
+        st.error(f"Error deleting expense: {e}")
+        return False
+
+def update_expense(expense_id, date, amount, category_id, account_id, description, payment_method, currency="EUR", vendor=None):
+    """Update an expense and adjust balances accordingly."""
+    try:
+        supabase = get_authenticated_client()
+        
+        # 1. Fetch old details
+        old_res = supabase.table("expenses").select("account_id, amount_eur").eq("id", expense_id).single().execute()
+        if not old_res.data:
+            st.error("Expense not found.")
+            return False
+            
+        old_record = old_res.data
+        old_account_id = old_record['account_id']
+        old_amount_eur = old_record['amount_eur']
+        
+        # 2. Calculate new EUR amount
+        rates = get_exchange_rates()
+        rate = rates.get(currency, 1.0)
+        new_amount_eur = amount * rate
+        
+        # 3. Revert old balance (Refund)
+        adjust_account_balance(old_account_id, old_amount_eur)
+        
+        # 4. Update the record
+        data = {
+            "date": str(date),
+            "amount": amount,
+            "currency": currency,
+            "amount_eur": new_amount_eur,
+            "category_id": category_id,
+            "account_id": account_id,
+            "description": description,
+            "payment_method": payment_method,
+            "vendor": vendor
+        }
+        supabase.table("expenses").update(data).eq("id", expense_id).execute()
+        
+        # 5. Apply new balance (Deduct)
+        adjust_account_balance(account_id, -new_amount_eur)
+        
+        return True
+    except Exception as e:
+        st.error(f"Error updating expense: {e}")
+        return False
+
 # --- Income ---
 def add_income(date, amount, category_id, account_id, source, currency="EUR", notes=None):
     """Add a new income record."""
