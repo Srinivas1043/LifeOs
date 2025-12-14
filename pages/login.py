@@ -1,7 +1,9 @@
 import streamlit as st
+import extra_streamlit_components as stx
 from core.supabase_client import init_supabase
 from core.navigation import setup_navigation
 import time
+import datetime
 
 # Setup basic config (no sidebar yet)
 st.set_page_config(page_title="Life OS - Login", page_icon="🔐", layout="centered")
@@ -22,12 +24,31 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+cookie_manager = stx.CookieManager()
 supabase = init_supabase()
 
 st.title("🔐 Login to Life OS")
 
 if 'authenticated' not in st.session_state:
     st.session_state['authenticated'] = False
+
+# --- Auto-Login Check ---
+if not st.session_state['authenticated']:
+    # Check if cookie exists (handled by stx rerun logic)
+    token = cookie_manager.get(cookie="lifeos_token")
+    if token:
+        try:
+            user = supabase.auth.get_user(token)
+            if user:
+                st.session_state['authenticated'] = True
+                st.session_state['user'] = user.user
+                st.session_state['access_token'] = token
+                st.success("Welcome back! Redirecting...")
+                time.sleep(0.5)
+                st.switch_page("app.py")
+        except Exception:
+            # Token invalid, let them login manually
+            pass
 
 if st.session_state['authenticated']:
     st.success("You are already logged in!")
@@ -49,6 +70,10 @@ with tab1:
                     st.session_state['authenticated'] = True
                     st.session_state['user'] = response.user
                     st.session_state['access_token'] = response.session.access_token
+                    
+                    # Set Cookie (Expires in 30 days)
+                    cookie_manager.set("lifeos_token", response.session.access_token, expires_at=datetime.datetime.now() + datetime.timedelta(days=30))
+                    
                     st.success("Login successful!")
                     time.sleep(1)
                     st.switch_page("app.py")

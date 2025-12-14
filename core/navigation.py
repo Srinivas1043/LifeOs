@@ -1,4 +1,6 @@
 import streamlit as st
+import extra_streamlit_components as stx
+from core.supabase_client import init_supabase
 from core.finance_queries import get_exchange_rates, get_user_profile
 # from st_pages import show_pages_from_config, add_page_title # Not needed for manual nav
 
@@ -101,6 +103,33 @@ def setup_navigation():
     # --- Auth Check ---
     if 'authenticated' not in st.session_state:
         st.session_state['authenticated'] = False
+        
+    # --- Cookie Manager ---
+    # We must init it outside of if blocks usually, but streamlit-components handles it.
+    cookie_manager = stx.CookieManager()
+    
+    # Check for cookie if not authenticated
+    if not st.session_state['authenticated']:
+        # stx.CookieManager defaults key to None first run, triggering rerun
+        # Get the token
+        token = cookie_manager.get(cookie="lifeos_token")
+        
+        if token:
+            try:
+                # Validate token by getting user
+                # We need a new client init here because normal get_auth uses session state
+                supabase = init_supabase()
+                user = supabase.auth.get_user(token)
+                
+                if user:
+                    st.session_state['authenticated'] = True
+                    st.session_state['user'] = user.user
+                    st.session_state['access_token'] = token
+                    st.rerun()
+            except Exception as e:
+                # Invalid token, maybe expired
+                # cookie_manager.delete("lifeos_token") # Clean up?
+                pass
 
     # Allow login page to render without nav
     current_page = st.navigation.get_current_page_name() if hasattr(st.navigation, "get_current_page_name") else ""
@@ -155,6 +184,8 @@ def setup_navigation():
                 # st.caption(f"{user_email}")
                 if st.button("Logout", key="top_logout", type="primary", use_container_width=True):
                     st.session_state['authenticated'] = False
+                    # Delete cookie
+                    cookie_manager.delete("lifeos_token")
                     st.rerun()
 
     # 2. Sub-Navigation Row (Context Sensitive)

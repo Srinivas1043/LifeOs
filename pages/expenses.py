@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import datetime
-from core.finance_queries import get_categories, get_accounts, add_expense, get_expenses
+from core.finance_queries import get_categories, get_accounts, add_expense, get_expenses, delete_expense, update_expense
 from core.navigation import setup_navigation_with_context
 
 setup_navigation_with_context("Finance")
@@ -154,6 +154,97 @@ with st.expander("📊 History & Analysis", expanded=False):
                     f"Amount ({display_currency})": st.column_config.NumberColumn(format="%.2f")
                 }
             )
+
+            # --- Manage Transactions Section ---
+            st.divider()
+            with st.expander("📝 Manage Transactions (Edit / Delete)", expanded=False):
+                st.info("Select a transaction to edit or delete. This will automatically update account balances.")
+                
+                # Create options for selectbox
+                # We need a unique identifier in the label to handle duplicates? 
+                # ID is hidden but index is mapped.
+                
+                # Filtered expenses are already available in 'filtered_df'
+                if not filtered_df.empty:
+                    # Create a display label for the selectbox
+                    filtered_df['label'] = filtered_df.apply(
+                        lambda x: f"{x['date'].strftime('%Y-%m-%d')} | {x['description'][:20]}... | {x.get('amount_eur', 0):.2f} EUR | {x['account']} | {x['category']}", axis=1
+                    )
+                    
+                    transaction_options = filtered_df['label'].tolist()
+                    transaction_ids = filtered_df['id'].tolist()
+                    
+                    selected_label = st.selectbox("Select Transaction", options=transaction_options)
+                    
+                    if selected_label:
+                        # Find the ID
+                        sel_index = transaction_options.index(selected_label)
+                        sel_id = transaction_ids[sel_index]
+                        
+                        # Get full record
+                        record = filtered_df.iloc[sel_index]
+                        
+                        st.write("---")
+                        st.write(f"**Selected:** {record['description']}")
+                        
+                        with st.form("edit_expense_form"):
+                            c1, c2 = st.columns(2)
+                            with c1:
+                                new_date = st.date_input("Date", value=pd.to_datetime(record['date']).date())
+                                new_amount = st.number_input("Amount", min_value=0.01, step=0.01, value=float(record['amount']))
+                                new_currency = st.selectbox("Currency", ["EUR", "USD", "INR", "GBP"], index=["EUR", "USD", "INR", "GBP"].index(record.get('currency', 'EUR')))
+                                
+                            with c2:
+                                # Pre-select category and account
+                                # We need names to match logic above, but we have IDs in record or names
+                                # record has 'category' (name) and 'category_id'
+                                
+                                # Find index for category
+                                cat_name = record['category']
+                                cat_ix = list(categories_df['name']).index(cat_name) if cat_name in list(categories_df['name']) else 0
+                                new_category = st.selectbox("Category", categories_df['name'], index=cat_ix, key='edit_cat')
+                                
+                                # Find index for account
+                                acc_name = record['account']
+                                acc_ix = list(accounts_df['name']).index(acc_name) if acc_name in list(accounts_df['name']) else 0
+                                new_account = st.selectbox("Account", accounts_df['name'], index=acc_ix, key='edit_acc')
+                                
+                                new_method = st.selectbox("Payment Method", ["card", "upi", "bank", "cash", "tikkie"], index=["card", "upi", "bank", "cash", "tikkie"].index(record.get('payment_method', 'card')))
+                            
+                            new_description = st.text_area("Description", value=record.get('description', ''))
+                            new_vendor = st.text_input("Vendor", value=record.get('vendor', ''))
+                            
+                            c_up, c_del = st.columns([1, 1])
+                            with c_up:
+                                update_submitted = st.form_submit_button("💾 Update Transaction", type="primary")
+                            with c_del:
+                                # Delete button inside form doesn't work well usually, but let's try or move it out
+                                # Actually, delete usually needs a confirmation.
+                                # Let's keep Delete OUTSIDE the form or as a separate checkbox check?
+                                # Streamlit forms: buttons inside submit the form.
+                                pass
+                        
+                        if update_submitted:
+                             # Get IDs
+                            new_cat_id = int(categories_df[categories_df['name'] == new_category].iloc[0]['id'])
+                            new_acc_id = int(accounts_df[accounts_df['name'] == new_account].iloc[0]['id'])
+                            
+                            succ = update_expense(sel_id, new_date, new_amount, new_cat_id, new_acc_id, new_description, new_method, new_currency, new_vendor)
+                            if succ:
+                                st.success("Transaction updated!")
+                                st.rerun()
+
+                        # Delete Section
+                        st.subheader("Danger Zone")
+                        if st.button("🗑️ Delete Transaction", type="secondary", key=f"del_{sel_id}"):
+                            # We might want a confirmation dialog but Streamlit native dialogs are newer.
+                            # For now, immediate delete.
+                            succ = delete_expense(sel_id)
+                            if succ:
+                                st.success("Transaction deleted and refunded!")
+                                st.rerun()
+                else:
+                    st.info("No transactions to edit in this filtered view.")
             
         else:
             st.info("No expenses found for this selection.")
